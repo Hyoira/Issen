@@ -67,10 +67,46 @@ local SOURCES = {
   ["hintPaused"] = "A 続ける   B タイトルへ",
   ["loading"] = "読み込み中",
   ["action.slash"] = "斬る",
-  ["action.aim"] = "左スティックで狙う",
+  ["action.aim"] = "スティックで狙う",
   ["action.color"] = "元素を変える",
   ["action.sound"] = "音",
   ["action.again"] = "もう一度",
+  ["action.guide"] = "あそびかた",
+  ["mission.counter"] = "見切り %s 回 (1回で)",
+  ["mission.zone"] = "極・一閃を %s 回発動 (1回で)",
+  ["hint.armor"] = "二重輪  同時斬り・紙一重で一撃両断",
+  ["hint.lancer"] = "穿ち  突進を交差斬りで見切り",
+  ["hint.twin"] = "連なり  糸を斬って一刀両断",
+  ["pop.crack"] = "破",
+  ["pop.pierce"] = "両断",
+  ["pop.counter"] = "見切り",
+  ["pop.twinCut"] = "一刀両断",
+  ["pop.enrage"] = "怒",
+  ["pop.zone"] = "極・一閃",
+  ["pop.zanshin"] = "残心",
+  ["zoneShort"] = "極",
+  ["guide.btn"] = "? あそびかた",
+  ["guide.title"] = "あそびかた",
+  ["guide.secEnemies"] = "敵と斬り方",
+  ["guide.dashName"] = "一閃",
+  ["guide.dashDesc"] = "タップ先へ斬り抜けよう。空振ると硬直・コンボ終了。",
+  ["guide.ringName"] = "輪",
+  ["guide.ringDesc"] = "基本の敵  まとめて斬るほどポイント倍率が上昇。",
+  ["guide.dotName"] = "黒丸",
+  ["guide.dotDesc"] = "高速で接近してくる",
+  ["guide.bombName"] = "爆弾",
+  ["guide.bombDesc"] = "斬ると爆発し、周囲の敵を巻き込む",
+  ["guide.armorName"] = "二重輪",
+  ["guide.armorDesc"] = "二回斬ろう  同時斬り・紙一重なら一撃",
+  ["guide.twinName"] = "連なり",
+  ["guide.twinDesc"] = "糸を斬って一刀両断  片方残すと怒る",
+  ["guide.lancerName"] = "穿ち",
+  ["guide.lancerDesc"] = "突進を「見切り」反撃しよう",
+  ["guide.zoneName"] = "極・一閃",
+  ["guide.zoneDesc1"] = "同時斬り・紙一重・見切りでゲージが溜まる",
+  ["guide.zoneDesc2"] = "満タンで発動：斬撃拡大  装甲貫通  空振り1回耐性",
+  ["guide.close"] = "タップで閉じる",
+  ["guide.closePad"] = "閉じる",
 }
 local TR = {}
 -- GetText returns the ID itself when no Script Text Variable exists, so the source text stands in.
@@ -204,6 +240,8 @@ local POOL = {
   { k = "multi", n = { 3, 4, 5 } },
   { k = "chain", n = { 4, 8, 12 } },
   { k = "close", n = { 3, 6, 10 } },
+  { k = "counter", n = { 1, 2, 3 } },
+  { k = "zone", n = { 1, 2 } },
   { k = "kills", n = { 150, 300 } },
   { k = "runs", n = { 3, 5 } },
 }
@@ -238,7 +276,6 @@ end
 -- ---------- audio ----------
 local sfxClock = {}
 local function play(name, gap)
-  if save.mute then return end
   local id = SFX[name]
   if not id or id == 0 then return end
   local t = sfxClock[name]
@@ -258,11 +295,12 @@ local world -- layer that shakes (set by buildLayers)
 -- ---------- world state ----------
 local state = "boot" -- boot | title | play | dying | over
 local P = { x = 0, y = 0, r = 1.9, dashing = false, fx = 0, fy = 0, tx = 0, ty = 0, t = 0, dur = 0, dirx = 0, diry = 1,
-  hits = 0, recover = 0, grace = 0, buffer = nil, land = 0, landT = 0, alive = true }
+  hits = 0, recover = 0, grace = 0, buffer = nil, land = 0, landT = 0, alive = true, dashId = 0, cutTwins = {} }
 local E, FX, WAVES, TXT, TRAIL, BOMBS, TOASTS = {}, {}, {}, {}, {}, {}, {}
 local EFX, BOLTS = {}, {} -- element hit effects
-local function newRun() return { score = 0, combo = 0, maxCombo = 0, kills = 0, maxMulti = 0, chain = 0, close = 0, time = 0,
-  difficultyTime = min(max(lvInfo(save.xp) - 1, 0) * 0.5, 10), spawnT = 0.7, newDone = {}, lastX = 0, lastY = 0 } end
+local function newRun() return { score = 0, combo = 0, maxCombo = 0, kills = 0, maxMulti = 0, chain = 0, close = 0,
+  counter = 0, twinCut = 0, armorBreak = 0, ki = 0, zone = 0, zoneMax = 6.5, zoneExt = 0, zoneShield = 0, zones = 0,
+  time = 0, difficultyTime = min(max(lvInfo(save.xp) - 1, 0) * 0.5, 10), spawnT = 0.7, newDone = {}, seen = {}, lastX = 0, lastY = 0 } end
 local run = newRun()
 local hitstop, trauma, kickX, kickY, slowT, slowScale, ts, flash = 0, 0, 0, 0, 0, 1, 1, 0
 local flashCol = INK
@@ -274,7 +312,8 @@ local UI = {}
 local COMBO_MS = { [10] = true, [25] = true, [50] = true, [75] = true, [100] = true, [150] = true, [200] = true, [300] = true, [500] = true }
 local aimX, aimY, padMode, aimTouched = 0, 1, false, false
 local paused = false            -- play is suspended behind the pause panel
-local exitArm, exitSentT = 0, -1 -- title: seconds left to confirm leaving / time since the leave signal went out
+local exitArm, exitSentT, exitWait = 0, -1, 120 -- title: confirm timer / leave signal timer / 120s entry gate
+local guide = { open = false, a = 0 }
 
 -- Lua allows at most 200 locals per function, and the game adds its own to this chunk,
 -- so the game logic and the drawing/input code each live in a function of their own.
@@ -296,6 +335,13 @@ local acc, toast, wave, rr, liveVal, dashInput, restart, goTitle, setPaused, aba
     t = clamp(t, 0, 1)
     return hypot(px - ax - dx * t, py - ay - dy * t)
   end
+  local function ccw(ax, ay, bx, by, cx, cy)
+    return (cy - ay) * (bx - ax) > (by - ay) * (cx - ax)
+  end
+  local function segIntersect(ax, ay, bx, by, cx, cy, dx, dy)
+    return (ccw(ax, ay, cx, cy, dx, dy) ~= ccw(bx, by, cx, cy, dx, dy))
+      and (ccw(ax, ay, bx, by, cx, cy) ~= ccw(ax, ay, bx, by, dx, dy))
+  end
 
   -- ---------- missions (live) ----------
   function liveVal(i, withRun)
@@ -306,6 +352,8 @@ local acc, toast, wave, rr, liveVal, dashInput, restart, goTitle, setPaused, aba
     elseif m.k == "multi" then return max(p, run.maxMulti)
     elseif m.k == "chain" then return max(p, run.chain)
     elseif m.k == "close" then return max(p, run.close)
+    elseif m.k == "counter" then return max(p, run.counter)
+    elseif m.k == "zone" then return max(p, run.zones)
     elseif m.k == "kills" then return p + run.kills end
     return p
   end
@@ -367,6 +415,61 @@ local acc, toast, wave, rr, liveVal, dashInput, restart, goTitle, setPaused, aba
     end
   end
 
+  -- Cosmetic-only Zone activation & dash-trail flourishes per element (preserves leaderboard fairness).
+  local function zoneEnterFx()
+    local el = COLORS[save.color + 1]
+    local k, c = el.k, el.c
+    if not k then return end
+    if k == "pyro" then
+      wave(P.x, P.y, P.r * U, 24 * U, 0.45, c, 0.06)
+      for _ = 1, 14 do EFX[#EFX + 1] = { k = "dot", x = P.x + rr(-4, 4) * U, y = P.y + rr(-3, 3) * U, vx = rr(-18, 18) * U, vy = rr(18, 42) * U, g = 12, dr = 0.35, size = rr(0.6, 1.25), rot = 0, va = 0, life = rr(0.55, 0.9), max = 0.9, col = c } end
+    elseif k == "hydro" then
+      for i = 0, 2 do wave(P.x, P.y, P.r * U, (14 + i * 9) * U, 0.55, c, i * 0.08) end
+      for _ = 1, 10 do EFX[#EFX + 1] = { k = "dot", x = P.x, y = P.y, vx = rr(-24, 24) * U, vy = rr(16, 36) * U, g = -90, dr = 0.55, size = rr(0.55, 0.95), rot = 0, va = 0, life = 0.65, max = 0.65, col = c } end
+    elseif k == "cryo" then
+      for i = 0, 7 do EFX[#EFX + 1] = { k = "crack", x = P.x, y = P.y, vx = 0, vy = 0, rot = i / 8 * TAU + rr(-0.2, 0.2), va = 0, len = rr(8, 14), w = 0.35, life = 0.6, max = 0.6, col = c } end
+      for _ = 1, 6 do EFX[#EFX + 1] = { k = "spark", x = P.x + rr(-10, 10) * U, y = P.y + rr(-10, 10) * U, vx = 0, vy = 0, size = rr(1.8, 3.0), rot = 0, va = rr(-2.5, 2.5), life = rr(0.5, 0.75), max = 0.75, col = c } end
+    elseif k == "electro" then
+      for i = 0, 3 do
+        local a = i / 4 * TAU + rr(-0.3, 0.3)
+        BOLTS[#BOLTS + 1] = { x1 = P.x, y1 = P.y, x2 = P.x + cos(a) * 26 * U, y2 = P.y + sin(a) * 26 * U, life = 0.3, max = 0.3, col = c }
+      end
+    elseif k == "anemo" then
+      for i = 0, 11 do EFX[#EFX + 1] = { k = "swirl", cx = P.x, cy = P.y, ang = i / 12 * TAU, av = 10, rad = P.r * U, vr = rr(16, 26) * U, size = 0.8, life = 0.6, max = 0.6, col = c } end
+      EFX[#EFX + 1] = { k = "arc", x = P.x, y = P.y, vx = 0, vy = 0, rot = rr(0, TAU), va = 14, size = 10 * U, life = 0.45, max = 0.45, col = c }
+      EFX[#EFX + 1] = { k = "arc", x = P.x, y = P.y, vx = 0, vy = 0, rot = rr(0, TAU), va = -11, size = 15 * U, life = 0.5, max = 0.5, col = c }
+    elseif k == "geo" then
+      local fl = P.y - 6 * U
+      for _ = 1, 10 do EFX[#EFX + 1] = { k = "sq", x = P.x, y = P.y, vx = rr(-32, 32) * U, vy = rr(18, 46) * U, g = -140, dr = 0.7, floor = fl, rot = rr(0, TAU), va = rr(-9, 9), size = rr(1.4, 2.4), life = rr(0.75, 1.05), max = 1.05, col = c } end
+      addTrauma(0.18)
+    elseif k == "dendro" then
+      wave(P.x, P.y, P.r * U, 22 * U, 0.5, c, 0.05)
+      for _ = 1, 12 do EFX[#EFX + 1] = { k = "leaf", x = P.x + rr(-3, 3) * U, y = P.y + rr(-3, 3) * U, vx = rr(-24, 24) * U, vy = rr(12, 30) * U, g = -18, dr = 0.18, rot = rr(0, TAU), va = rr(-6, 6), size = rr(1.5, 2.2), ph = rr(0, TAU), life = rr(0.85, 1.15), max = 1.15, col = c } end
+    end
+  end
+
+  local function zoneTrailFx(x1, y1, x2, y2)
+    local el = COLORS[save.color + 1]
+    local k, c = el.k, el.c
+    if not k then return end
+    local mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+    if k == "pyro" then
+      for _ = 1, 2 do EFX[#EFX + 1] = { k = "dot", x = mx + rr(-1, 1) * U, y = my + rr(-1, 1) * U, vx = rr(-8, 8) * U, vy = rr(12, 26) * U, g = 8, dr = 0.4, size = rr(0.45, 0.85), rot = 0, va = 0, life = 0.42, max = 0.42, col = c } end
+    elseif k == "hydro" then
+      EFX[#EFX + 1] = { k = "dot", x = mx, y = my, vx = rr(-10, 10) * U, vy = rr(6, 16) * U, g = -80, dr = 0.6, size = rr(0.45, 0.75), rot = 0, va = 0, life = 0.4, max = 0.4, col = c }
+    elseif k == "cryo" then
+      if rnd() < 0.5 then EFX[#EFX + 1] = { k = "spark", x = mx + rr(-2, 2) * U, y = my + rr(-2, 2) * U, vx = 0, vy = 0, size = rr(1.2, 2.0), rot = 0, va = rr(-2, 2), life = 0.38, max = 0.38, col = c } end
+    elseif k == "electro" then
+      BOLTS[#BOLTS + 1] = { x1 = x1, y1 = y1, x2 = x2, y2 = y2, life = 0.16, max = 0.16, col = c }
+    elseif k == "anemo" then
+      EFX[#EFX + 1] = { k = "swirl", cx = mx, cy = my, ang = rr(0, TAU), av = 11, rad = 1.5 * U, vr = 10 * U, size = 0.55, life = 0.35, max = 0.35, col = c }
+    elseif k == "geo" then
+      if rnd() < 0.6 then EFX[#EFX + 1] = { k = "sq", x = mx, y = my, vx = rr(-14, 14) * U, vy = rr(8, 22) * U, g = -130, dr = 0.7, floor = my - 4 * U, rot = rr(0, TAU), va = rr(-8, 8), size = rr(0.9, 1.4), life = 0.45, max = 0.45, col = c } end
+    elseif k == "dendro" then
+      EFX[#EFX + 1] = { k = "leaf", x = mx, y = my, vx = rr(-12, 12) * U, vy = rr(6, 16) * U, g = -16, dr = 0.18, rot = rr(0, TAU), va = rr(-5, 5), size = rr(1.1, 1.6), ph = rr(0, TAU), life = 0.6, max = 0.6, col = c }
+    end
+  end
+
   -- ---------- spawning ----------
   local function edgePoint()
     local m, s = 4 * U, rnd(0, 3)
@@ -376,24 +479,51 @@ local acc, toast, wave, rr, liveVal, dashInput, restart, goTitle, setPaused, aba
     return -m, rnd() * H
   end
   local function spawnEnemy(kind, x, y)
-    local base = kind == "dot" and 19 or kind == "bomb" and 7 or 9
-    E[#E + 1] = { x = x, y = y, vx = 0, vy = 0, kind = kind, dead = false, born = 0, ph = rnd() * TAU,
-      r = kind == "dot" and 1.5 or kind == "bomb" and 2.6 or 2.4,
-      spd = (base + min(run.difficultyTime, 300) * 0.09) * (0.9 + rnd() * 0.2) }
+    local base = kind == "dot" and 19 or kind == "bomb" and 7 or kind == "armor" and 7.5 or kind == "lancer" and 10.5 or kind == "twin" and 8.5 or 9
+    local r = kind == "dot" and 1.5 or kind == "bomb" and 2.6 or kind == "armor" and 2.8 or kind == "lancer" and 2.2 or kind == "twin" and 2.0 or 2.4
+    local e = { x = x, y = y, vx = 0, vy = 0, kind = kind, dead = false, born = 0, ph = rnd() * TAU,
+      r = r, spd = (base + min(run.difficultyTime, 300) * 0.09) * (0.9 + rnd() * 0.2),
+      hp = kind == "armor" and 2 or 1, hitId = -1, stun = 0, ai = "approach", aiT = 0, ax = 0, ay = 1, locked = false, pair = nil, enraged = false }
+    E[#E + 1] = e
+    if state == "play" and not run.seen[kind] then
+      run.seen[kind] = true
+      if kind == "armor" then toast(tr("hint.armor"))
+      elseif kind == "lancer" then toast(tr("hint.lancer"))
+      elseif kind == "twin" then toast(tr("hint.twin")) end
+    end
+    return e
+  end
+  local function spawnTwinPair(px, py)
+    local ang = atan(P.y - py, P.x - px)
+    local nx, ny, sep = -sin(ang), cos(ang), 7.5 * U
+    local a = spawnEnemy("twin", px + nx * sep, py + ny * sep)
+    local b = spawnEnemy("twin", px - nx * sep, py - ny * sep)
+    a.pair, b.pair = b, a
   end
   local function spawnGroup()
     local px, py = edgePoint()
     local ang = atan(P.y - py, P.x - px)
     local nx, ny = -sin(ang), cos(ang)
-    local k = rnd()
-    if k < 0.45 then
+    local k, t = rnd(), run.difficultyTime
+    if k < 0.35 then
       local n = rnd(3, 5)
-      for i = 0, n - 1 do local o = (i - (n - 1) / 2) * 5.5 * U; spawnEnemy("ring", px + nx * o, py + ny * o) end
-    elseif k < 0.8 and run.difficultyTime > 8 then
+      local mid = floor(n / 2)
+      for i = 0, n - 1 do
+        local o = (i - (n - 1) / 2) * 5.5 * U
+        local isMidArmor = t > 14 and i == mid and rnd() < 0.55
+        spawnEnemy(isMidArmor and "armor" or "ring", px + nx * o, py + ny * o)
+      end
+    elseif k < 0.65 and t > 6 then
       spawnEnemy("bomb", px, py)
       for i = 0, 4 do local a = i / 5 * TAU; spawnEnemy("ring", px + cos(a) * 6.5 * U, py + sin(a) * 6.5 * U) end
+    elseif k < 0.84 and t > 14 then
+      spawnTwinPair(px, py)
+      spawnEnemy("ring", px - cos(ang) * 7 * U, py - sin(ang) * 7 * U)
     else
-      for i = 0, 3 do spawnEnemy("ring", px - cos(ang) * i * 6 * U, py - sin(ang) * i * 6 * U) end
+      for i = 0, 3 do
+        local tp = (t > 14 and i == 3) and "armor" or "ring"
+        spawnEnemy(tp, px - cos(ang) * i * 6 * U, py - sin(ang) * i * 6 * U)
+      end
     end
   end
   local function spawnTick(dt)
@@ -401,10 +531,56 @@ local acc, toast, wave, rr, liveVal, dashInput, restart, goTitle, setPaused, aba
     if run.spawnT > 0 or #E > 42 then return end
     local t = run.difficultyTime
     run.spawnT = max(0.32, 1.2 - t * 0.013) * (0.7 + rnd() * 0.6)
-    if t > 5 and rnd() < 0.2 then return spawnGroup() end
+    if t > 5 and rnd() < 0.24 then return spawnGroup() end
     local x, y = edgePoint()
     local r = rnd()
-    spawnEnemy((t > 15 and r < 0.16) and "dot" or (t > 8 and r > 0.9) and "bomb" or "ring", x, y)
+    if t > 18 and r < 0.11 then return spawnEnemy("lancer", x, y) end
+    if t > 14 and r < 0.21 then return spawnTwinPair(x, y) end
+    if t > 10 and r < 0.35 then return spawnEnemy("armor", x, y) end
+    if t > 15 and r < 0.49 then return spawnEnemy("dot", x, y) end
+    if t > 6 and r > 0.89 then return spawnEnemy("bomb", x, y) end
+    spawnEnemy("ring", x, y)
+  end
+
+  -- ---------- ki & zone ----------
+  local function knockbackNear(cx, cy, radius, force)
+    for _, e in ipairs(E) do
+      if not e.dead then
+        local dx, dy = e.x - cx, e.y - cy
+        local d = max(hypot(dx, dy), 1)
+        if d < radius then
+          local k = 1 - d / radius
+          e.vx = e.vx + (dx / d) * force * (0.5 + 0.5 * k)
+          e.vy = e.vy + (dy / d) * force * (0.5 + 0.5 * k)
+          if e.kind == "lancer" and e.ai == "aim" then e.ai, e.aiT, e.locked = "recover", 0.45, false end
+        end
+      end
+    end
+  end
+  local function enterZone()
+    run.ki, run.zone, run.zoneExt, run.zoneShield, run.zones = 0, run.zoneMax, 0, 1, run.zones + 1
+    hitstop = max(hitstop, 0.08)
+    slow(0.35, 0.28); addTrauma(0.45)
+    flash, flashCol = 0.7, acc()
+    pop(W / 2, H * 0.66, tr("pop.zone"), 5.2 * U, acc(), 1.15)
+    wave(P.x, P.y, P.r * U, max(W, H) * 0.6, 0.65, acc())
+    knockbackNear(P.x, P.y, 17 * U, 42 * U)
+    zoneEnterFx()
+    play("LEVEL"); play("COMBO")
+    checkMissions()
+  end
+  local function addKi(amount)
+    if state ~= "play" or amount <= 0 then return end
+    if run.zone > 0 then
+      if amount >= 10 and run.zoneExt < 3.0 then
+        local ext = min(amount * 0.025, 3.0 - run.zoneExt)
+        run.zone = min(run.zoneMax, run.zone + ext)
+        run.zoneExt = run.zoneExt + ext
+      end
+      return
+    end
+    run.ki = min(100, run.ki + amount)
+    if run.ki >= 100 then enterZone() end
   end
 
   -- ---------- player ----------
@@ -420,6 +596,7 @@ local acc, toast, wave, rr, liveVal, dashInput, restart, goTitle, setPaused, aba
     P.ty = clamp(P.y + uy * dist, m, H - m)
     P.dur = max(0.055, hypot(P.tx - P.x, P.ty - P.y) / (360 * U))
     P.t, P.dirx, P.diry, P.hits, P.dashing = 0, ux, uy, 0, true
+    P.dashId, P.cutTwins = P.dashId + 1, {}
     run.lastX, run.lastY = P.x, P.y
     play("DASH")
   end
@@ -431,14 +608,50 @@ local acc, toast, wave, rr, liveVal, dashInput, restart, goTitle, setPaused, aba
 
   local kill -- forward
 
+  local function severTwins(a, b, dx, dy)
+    local mx, my = (a.x + b.x) / 2, (a.y + b.y) / 2
+    a.pair, b.pair = nil, nil
+    run.twinCut = run.twinCut + 1
+    if not a.dead then kill(a, dx, dy, "twin") end
+    if not b.dead then kill(b, dx, dy, "twin") end
+    pop(mx, my + 3 * U, tr("pop.twinCut"), 3.0 * U, acc(), 0.85)
+    wave(mx, my, 2 * U, 12 * U, 0.38, acc())
+    knockbackNear(mx, my, 13 * U, 34 * U)
+    addKi(18); play("MULTI")
+  end
+
   local function endDash()
     P.dashing, P.grace, P.land, P.landT = false, 0.07, 1, 0
     kick(P.dirx, P.diry, 0.6 * U)
     if state ~= "play" then return end
+    if run.zone > 0 then
+      local el = COLORS[save.color + 1]
+      if el.k == "hydro" then
+        wave(P.x, P.y, P.r * U, 10 * U, 0.32, el.c)
+        wave(P.x, P.y, P.r * U, 15 * U, 0.4, el.c, 0.06)
+      elseif el.k == "anemo" then
+        EFX[#EFX + 1] = { k = "arc", x = P.x, y = P.y, vx = 0, vy = 0, rot = rr(0, TAU), va = 14, size = (P.r + 3.5) * U, life = 0.28, max = 0.28, col = el.c }
+      end
+    end
+    for _, tw in ipairs(P.cutTwins) do
+      if tw and not tw.dead then
+        tw.enraged, tw.pair = true, nil
+        pop(tw.x, tw.y + tw.r * U + 2.5 * U, tr("pop.enrage"), 2.4 * U, INK, 0.65)
+        wave(tw.x, tw.y, tw.r * U, tw.r * 3.2 * U, 0.3, INK)
+      end
+    end
+    P.cutTwins = {}
     if P.hits == 0 then
-      if run.combo >= 5 then pop(P.x, P.y + 5 * U, "BREAK", 3.2 * U, MUTE, 0.8) end
-      run.combo, P.recover = 0, 0.3
-      play("WHIFF"); addTrauma(0.14)
+      if run.zone > 0 and run.zoneShield > 0 then
+        run.zoneShield, P.grace = run.zoneShield - 1, 0.14
+        pop(P.x, P.y + 5.5 * U, tr("pop.zanshin"), 3.0 * U, acc(), 0.8)
+        wave(P.x, P.y, P.r * U, 12 * U, 0.35, acc())
+        play("UI")
+      else
+        if run.combo >= 5 then pop(P.x, P.y + 5 * U, "BREAK", 3.2 * U, MUTE, 0.8) end
+        run.combo, run.ki, P.recover = 0, max(0, run.ki - 25), 0.3
+        play("WHIFF"); addTrauma(0.14)
+      end
     else
       run.maxMulti = max(run.maxMulti, P.hits)
       if P.hits >= 2 then
@@ -472,9 +685,77 @@ local acc, toast, wave, rr, liveVal, dashInput, restart, goTitle, setPaused, aba
       local e = 1 - (1 - k) * (1 - k)
       P.x = P.fx + (P.tx - P.fx) * e
       P.y = P.fy + (P.ty - P.fy) * e
-      TRAIL[#TRAIL + 1] = { x1 = px, y1 = py, x2 = P.x, y2 = P.y, life = 0.24, max = 0.24 }
+      local inZone = run.zone > 0
+      TRAIL[#TRAIL + 1] = { x1 = px, y1 = py, x2 = P.x, y2 = P.y, life = 0.24, max = 0.24, zone = inZone }
+      if inZone and state == "play" then zoneTrailFx(px, py, P.x, P.y) end
+      local widthMult = inZone and 1.55 or 1.25
+      -- Check twin tether cuts first
+      local checked = {}
       for _, en in ipairs(E) do
-        if not en.dead and distSeg(en.x, en.y, px, py, P.x, P.y) < (en.r + P.r * 1.25) * U then kill(en, P.dirx, P.diry, "dash") end
+        if not en.dead and en.kind == "twin" and en.pair and not en.pair.dead and not checked[en] and not checked[en.pair] then
+          checked[en], checked[en.pair] = true, true
+          local b = en.pair
+          local mx, my = (en.x + b.x) / 2, (en.y + b.y) / 2
+          if segIntersect(px, py, P.x, P.y, en.x, en.y, b.x, b.y) or distSeg(mx, my, px, py, P.x, P.y) < P.r * widthMult * U then
+            severTwins(en, b, P.dirx, P.diry)
+          end
+        end
+      end
+      -- Collect enemy hits sorted by distance along dash segment
+      local hits = {}
+      for _, en in ipairs(E) do
+        if not en.dead and en.hitId ~= P.dashId and distSeg(en.x, en.y, px, py, P.x, P.y) < (en.r + P.r * widthMult) * U then
+          hits[#hits + 1] = { en = en, d = hypot(en.x - px, en.y - py) }
+        end
+      end
+      table.sort(hits, function(a, b) return a.d < b.d end)
+      for _, h in ipairs(hits) do
+        local en = h.en
+        if not en.dead and en.hitId ~= P.dashId then
+          local close = hypot(en.x - P.fx, en.y - P.fy) < (en.r + P.r + 5) * U
+          if en.kind == "armor" and en.hp > 1 then
+            if inZone or P.hits >= 1 or close then
+              en.hp = 0; run.armorBreak = run.armorBreak + 1
+              kill(en, P.dirx, P.diry, "dash", true)
+            else
+              en.hp, en.hitId, en.stun, P.hits = 1, P.dashId, 0.45, P.hits + 1
+              local ldx, ldy = en.x - P.tx, en.y - P.ty
+              local ld = max(hypot(ldx, ldy), 1)
+              local kx = ld < 14 * U and ldx / ld or P.dirx
+              local ky = ld < 14 * U and ldy / ld or P.diry
+              en.vx, en.vy = kx * 52 * U, ky * 52 * U
+              hitstop = max(hitstop, 0.055); addTrauma(0.18); kick(P.dirx, P.diry, 0.9 * U)
+              splitFx(en.x, en.y, en.r * U, P.dirx, P.diry, INK, "ring")
+              pop(en.x, en.y + en.r * U + 2 * U, tr("pop.crack"), 2.4 * U, MUTE, 0.55)
+              addKi(4); play("UI")
+            end
+          elseif en.kind == "twin" and en.pair and not en.pair.dead then
+            if inZone then
+              severTwins(en, en.pair, P.dirx, P.diry)
+            else
+              local partner = en.pair
+              en.pair, partner.pair = nil, nil
+              P.cutTwins[#P.cutTwins + 1] = partner
+              kill(en, P.dirx, P.diry, "dash")
+            end
+          else
+            local cutIdx = nil
+            if en.kind == "twin" then
+              for i, tw in ipairs(P.cutTwins) do if tw == en then cutIdx = i; break end end
+            end
+            if cutIdx then
+              table.remove(P.cutTwins, cutIdx)
+              run.twinCut = run.twinCut + 1
+              kill(en, P.dirx, P.diry, "twin")
+              pop(en.x, en.y - en.r * U - 3 * U, tr("pop.twinCut"), 2.8 * U, acc(), 0.85)
+              wave(en.x, en.y, 2 * U, 12 * U, 0.35, acc())
+              knockbackNear(en.x, en.y, 12 * U, 30 * U)
+              addKi(16); play("MULTI")
+            else
+              kill(en, P.dirx, P.diry, "dash")
+            end
+          end
+        end
       end
       if state == "title" and not startRing.hit and distSeg(startRing.x, startRing.y, px, py, P.x, P.y) < (startRing.r + P.r) * U then slashStart() end
       if k >= 1 then endDash() end
@@ -485,35 +766,59 @@ local acc, toast, wave, rr, liveVal, dashInput, restart, goTitle, setPaused, aba
   end
 
   -- ---------- kills ----------
-  kill = function(e, dx, dy, cause)
+  kill = function(e, dx, dy, cause, armorPierce)
     e.dead = true
+    if e.pair then e.pair.pair = nil; e.pair = nil end
     run.combo = run.combo + 1
     run.kills = run.kills + 1
     run.maxCombo = max(run.maxCombo, run.combo)
     local mult = 1 + min(9, floor(run.combo / 10))
-    local pts, close = 10 * mult, false
-    if cause == "dash" then
+    local pts, close, counter, kiGain = 10 * mult, false, false, 3
+    if cause == "dash" or cause == "twin" then
       P.hits = P.hits + 1
       pts = pts * P.hits
-      if hypot(e.x - P.fx, e.y - P.fy) < (e.r + P.r + 5) * U then close = true; run.close = run.close + 1; pts = rint(pts * 1.5) end
-      hitstop = max(hitstop, min(0.13, 0.045 + 0.016 * (P.hits - 1)))
-      addTrauma(0.16 + 0.04 * min(P.hits, 5))
-      kick(dx, dy, 1.1 * U)
+      if P.hits == 2 then kiGain = kiGain + 8
+      elseif P.hits == 3 then kiGain = kiGain + 14
+      elseif P.hits >= 4 then kiGain = kiGain + 20 end
+      if cause == "dash" and hypot(e.x - P.fx, e.y - P.fy) < (e.r + P.r + 5) * U then
+        close = true; run.close = run.close + 1; pts = rint(pts * 1.5); kiGain = kiGain + 14
+      end
+      if cause == "dash" and e.kind == "lancer" and (e.ai == "charge" or (e.ai == "aim" and e.locked)) then
+        counter = true; run.counter = run.counter + 1; pts = rint(pts * 2.5); kiGain = kiGain + 24
+      end
+      if armorPierce then pts = rint(pts * 1.5); kiGain = kiGain + 12 end
+      if cause == "twin" then pts = rint(pts * 1.6) end
+      hitstop = max(hitstop, counter and 0.095 or min(0.13, 0.045 + 0.016 * (P.hits - 1)))
+      addTrauma(counter and 0.35 or (0.16 + 0.04 * min(P.hits, 5)))
+      kick(dx, dy, (counter and 1.8 or 1.1) * U)
     else
-      run.chain = run.chain + 1
+      run.chain = run.chain + 1; kiGain = 6
       hitstop = max(hitstop, 0.03)
       addTrauma(0.1)
     end
+    if run.zone > 0 then pts = rint(pts * 1.5) end
     run.score = run.score + pts
     scorePulse, comboPulse = 1, 1
     local r = e.r * U
-    splitFx(e.x, e.y, r, dx, dy, INK, e.kind)
+    splitFx(e.x, e.y, r, dx, dy, (counter or armorPierce or cause == "twin") and acc() or INK, e.kind)
     elementFx(e.x, e.y, r, dx, dy)
     run.lastX, run.lastY = e.x, e.y
-    pop(e.x, e.y + r + 2 * U, "+" .. pts, 2.2 * U, close and acc() or MUTE, 0.6)
-    if close then pop(e.x, e.y - r - 3 * U, tr("closeCall"), 2.4 * U, acc(), 0.7); slow(0.14, 0.3) end
-    playKill(run.combo)
+    pop(e.x, e.y + r + 2 * U, "+" .. pts, 2.2 * U, (close or counter or armorPierce) and acc() or MUTE, 0.6)
+    if counter then
+      pop(e.x, e.y - r - 3.5 * U, tr("pop.counter"), 3.0 * U, acc(), 0.9)
+      wave(e.x, e.y, r, 18 * U, 0.45, acc())
+      knockbackNear(e.x, e.y, 18 * U, 45 * U)
+      slow(0.22, 0.22); play("COMBO")
+      flash, flashCol = 0.55, acc()
+    elseif armorPierce then
+      pop(e.x, e.y - r - 3 * U, tr("pop.pierce"), 2.6 * U, acc(), 0.75)
+      play("MULTI")
+    elseif close then
+      pop(e.x, e.y - r - 3 * U, tr("closeCall"), 2.4 * U, acc(), 0.7); slow(0.14, 0.3)
+    end
+    if not counter and not armorPierce then playKill(run.combo) end
     if e.kind == "bomb" then BOMBS[#BOMBS + 1] = { x = e.x, y = e.y, t = 0.08 } end
+    addKi(kiGain)
     if COMBO_MS[run.combo] then
       pop(W / 2, H * 0.7, run.combo .. " COMBO", 6 * U, acc(), 1.2)
       wave(P.x, P.y, P.r * U, max(W, H), 0.7, acc())
@@ -549,7 +854,8 @@ local acc, toast, wave, rr, liveVal, dashInput, restart, goTitle, setPaused, aba
   local function beginPlay()
     ensureDay()
     state, run, E, BOMBS, paused = "play", newRun(), {}, {}, false
-    P.alive, P.recover, P.buffer = true, 0, nil
+    guide.open = false
+    P.alive, P.recover, P.buffer, P.cutTwins = true, 0, nil, {}
     dispScore, startTimer = 0, -1
   end
   function restart()
@@ -561,7 +867,8 @@ local acc, toast, wave, rr, liveVal, dashInput, restart, goTitle, setPaused, aba
   end
   function goTitle()
     state, E, BOMBS, TXT = "title", {}, {}, {}
-    P.alive, P.dashing, P.recover, P.buffer = true, false, 0, nil
+    guide.open = false
+    P.alive, P.dashing, P.recover, P.buffer, P.cutTwins = true, false, 0, nil, {}
     P.x, P.y = W / 2, layoutTitle()
     startRing.hit, startTimer, titleFade, aimTouched = false, -1, 0, false
     paused, exitArm = false, 0
@@ -569,6 +876,7 @@ local acc, toast, wave, rr, liveVal, dashInput, restart, goTitle, setPaused, aba
   function setPaused(on)
     if state ~= "play" or paused == on then return end
     paused = on
+    if not on then guide.open = false end
     play("UI")
   end
   -- Leaving mid-run drops the run: nothing from it is saved.
@@ -582,7 +890,7 @@ local acc, toast, wave, rr, liveVal, dashInput, restart, goTitle, setPaused, aba
   -- Two presses within 3 s, so a stray tap never ends the stage.
   -- The server answers issen_exit with Settle Stage, which ends the stage for the player.
   function exitPress()
-    if state ~= "title" or startTimer >= 0 or exitSentT >= 0 then return end
+    if state ~= "title" or startTimer >= 0 or exitSentT >= 0 or exitWait > 0 then return end
     if exitArm <= 0 then exitArm = 3; play("UI"); return end
     exitArm, exitSentT = 0, 0
     play("UI")
@@ -636,10 +944,11 @@ local acc, toast, wave, rr, liveVal, dashInput, restart, goTitle, setPaused, aba
       if c.lv > lv0 and c.lv <= lv1 then save.color = i - 1; unlocked = c end
     end
     persist()
-    sendSignal("issen_best", { save.best })
+    if newBest then sendSignal("issen_best", { save.best }) end
     -- Achievements only ever go up, so send lifetime values.
     sendSignal("issen_run", { run.score, save.best, save.maxCombo, save.maxStreak, lv1, save.kills, save.closeCalls })
     res = { score = run.score, prevBest = prevBest, newBest = newBest, maxCombo = run.maxCombo, kills = run.kills, maxMulti = run.maxMulti,
+      close = run.close, counter = run.counter, twinCut = run.twinCut, zones = run.zones,
       gain = gain, xp0 = xp0, xp1 = save.xp, newDone = newDone, allBonus = allBonus, streakMult = streakMult, unlocked = unlocked,
       shownLv = lv0, lvFlash = 0, bestShown = false }
     state, resT = "over", 0
@@ -662,31 +971,88 @@ local acc, toast, wave, rr, liveVal, dashInput, restart, goTitle, setPaused, aba
     if state == "play" then
       run.time = run.time + dt
       run.difficultyTime = run.difficultyTime + dt
+      if run.zone > 0 then
+        run.zone = max(0, run.zone - dt)
+        if run.zone == 0 then run.zoneShield = 0 end
+      end
       spawnTick(dt)
     end
     updatePlayer(dt)
+    local edt = dt * ((run.zone > 0 and state == "play") and 0.82 or 1)
     if state == "play" or state == "dying" then
       for _, e in ipairs(E) do
         if not e.dead then
-          e.born, e.ph = e.born + dt, e.ph + dt
+          e.born, e.ph = e.born + edt, e.ph + edt
+          if e.stun > 0 then e.stun = max(0, e.stun - edt) end
           local dx, dy = P.x - e.x, P.y - e.y
           local d = max(hypot(dx, dy), 1)
-          local sp = (state == "dying" and 0.3 or 1) * e.spd * U
-          local k = min(1, dt * 2.5)
-          e.vx = e.vx + (dx / d * sp - e.vx) * k
-          e.vy = e.vy + (dy / d * sp - e.vy) * k
-          e.x, e.y = e.x + e.vx * dt, e.y + e.vy * dt
-          if state == "play" and P.alive and not P.dashing and P.grace <= 0 and d < (e.r + P.r) * U * 0.85 then die() end
+          local slowDying = state == "dying" and 0.3 or 1
+          if e.stun > 0 then
+            local dr = 0.015 ^ edt
+            e.vx, e.vy = e.vx * dr, e.vy * dr
+            e.x, e.y = e.x + e.vx * edt, e.y + e.vy * edt
+          elseif e.kind == "lancer" then
+            if e.ai == "approach" then
+              local sp = slowDying * e.spd * U
+              local k = min(1, edt * 2.8)
+              e.vx = e.vx + (dx / d * sp - e.vx) * k
+              e.vy = e.vy + (dy / d * sp - e.vy) * k
+              e.ax, e.ay = dx / d, dy / d
+              local inside = e.x > 4 * U and e.x < W - 4 * U and e.y > 4 * U and e.y < H - 4 * U
+              if state == "play" and inside and e.born > 0.65 and d < 46 * U then
+                e.ai, e.aiT, e.locked = "aim", 0.82, false
+              end
+            elseif e.ai == "aim" then
+              e.aiT = e.aiT - edt
+              local dr = 0.01 ^ edt
+              e.vx, e.vy = e.vx * dr, e.vy * dr
+              if e.aiT > 0.26 then e.ax, e.ay = dx / d, dy / d
+              elseif not e.locked then e.locked = true; play("TICK", 0.08) end
+              if e.aiT <= 0 then
+                e.ai, e.aiT = "charge", 0.56
+                local csp = (54 + min(run.difficultyTime, 300) * 0.08) * U
+                e.vx, e.vy = e.ax * csp, e.ay * csp
+                play("DASH", 0.08)
+              end
+            elseif e.ai == "charge" then
+              e.aiT = e.aiT - edt
+              if e.aiT <= 0 or e.x < 2 * U or e.x > W - 2 * U or e.y < 2 * U or e.y > H - 2 * U then
+                e.ai, e.aiT, e.locked = "recover", 0.65, false
+              end
+            else
+              e.aiT = e.aiT - edt
+              local dr = 0.02 ^ edt
+              e.vx, e.vy = e.vx * dr, e.vy * dr
+              if e.aiT <= 0 then e.ai = "approach" end
+            end
+            e.x, e.y = e.x + e.vx * edt, e.y + e.vy * edt
+          else
+            local sp = slowDying * e.spd * (e.enraged and 1.65 or 1) * U
+            local tx, ty = dx / d * sp, dy / d * sp
+            if e.kind == "twin" and e.pair and not e.pair.dead then
+              local pdx, pdy = e.pair.x - e.x, e.pair.y - e.y
+              local pd = max(hypot(pdx, pdy), 1)
+              local pull = (pd - 14 * U) * 1.4
+              tx, ty = tx + (pdx / pd) * pull, ty + (pdy / pd) * pull
+            end
+            local k = min(1, edt * 2.5)
+            e.vx = e.vx + (tx - e.vx) * k
+            e.vy = e.vy + (ty - e.vy) * k
+            e.x, e.y = e.x + e.vx * edt, e.y + e.vy * edt
+          end
+          if state == "play" and P.alive and not P.dashing and P.grace <= 0 and e.stun <= 0 and d < (e.r + P.r) * U * 0.85 then die() end
         end
       end
       for i = 1, #E do
         for j = i + 1, #E do
           local a, b = E[i], E[j]
-          local dx, dy = b.x - a.x, b.y - a.y
-          local d, m = hypot(dx, dy), (a.r + b.r) * U * 0.9
-          if d > 0 and d < m then
-            local p = (m - d) / d * 0.25
-            a.x, a.y, b.x, b.y = a.x - dx * p, a.y - dy * p, b.x + dx * p, b.y + dy * p
+          if not ((a.kind == "lancer" and a.ai == "charge") or (b.kind == "lancer" and b.ai == "charge")) then
+            local dx, dy = b.x - a.x, b.y - a.y
+            local d, m = hypot(dx, dy), (a.r + b.r) * U * 0.9
+            if d > 0 and d < m then
+              local p = (m - d) / d * 0.25
+              a.x, a.y, b.x, b.y = a.x - dx * p, a.y - dy * p, b.x + dx * p, b.y + dy * p
+            end
           end
         end
       end
@@ -756,6 +1122,8 @@ local acc, toast, wave, rr, liveVal, dashInput, restart, goTitle, setPaused, aba
       if exitSentT > 6 then exitSentT = -1; toast(tr("exitFailed")) end
     end
     tickToasts(rdt)
+    guide.a = guide.a + ((guide.open and 1 or 0) - guide.a) * min(1, rdt * 16)
+    if guide.a < 0.005 and not guide.open then guide.a = 0 end
     if paused then return end
     if slowT > 0 then slowT = slowT - rdt; if slowT <= 0 then slowScale = 1 end end
     ts = ts + ((slowT > 0 and slowScale or 1) - ts) * min(1, rdt * 14)
@@ -855,6 +1223,17 @@ local buildLayers, render, readPad, bindInput
       line(pool, x + cos(a0) * r, y + sin(a0) * r, x + cos(a1) * r, y + sin(a1) * r, th, rgb, a)
     end
   end
+  -- Partial arc drawn clockwise from startAng (Y-up: pi/2 is top). Works identically in game and Playground.
+  local function thinArc(pool, x, y, r, th, frac, startAng, rgb, a, segs)
+    frac = clamp(frac, 0, 1)
+    if frac <= 0.002 then return end
+    local n = max(1, rint((segs or 28) * frac))
+    local step = -TAU * frac / n
+    for i = 0, n - 1 do
+      local a0, a1 = startAng + i * step, startAng + (i + 1) * step - 0.01
+      line(pool, x + cos(a0) * r, y + sin(a0) * r, x + cos(a1) * r, y + sin(a1) * r, th, rgb, a)
+    end
+  end
   local TH = Enum.TextHorizontalAlignment
   -- Rough width in ems: Latin letters are about half as wide as kana and kanji.
   local function ems(str)
@@ -936,15 +1315,31 @@ local buildLayers, render, readPad, bindInput
   local function fsz(k, lo) return max(lo, k * U) end
 
   local function drawWorld()
+    local inZone = state == "play" and run.zone > 0
+    if inZone then
+      local zk = min(1, run.zone / 0.8)
+      local bw = max(4, 0.7 * U)
+      img("aim", W / 2, H - bw / 2, W, bw, 0, acc(), 0.28 * zk)
+      img("aim", W / 2, bw / 2, W, bw, 0, acc(), 0.28 * zk)
+      img("aim", bw / 2, H / 2, bw, H, 0, acc(), 0.28 * zk)
+      img("aim", W - bw / 2, H / 2, bw, H, 0, acc(), 0.28 * zk)
+    end
     if (state == "play" or state == "dying") and run.combo >= 2 then
       local size = min(W, H) * 0.42 * (1 + comboPulse * 0.08)
-      text("combo", tostring(run.combo), W / 2, H / 2, size, INK, 0.055)
+      text("combo", tostring(run.combo), W / 2, H / 2, size, inZone and acc() or INK, inZone and 0.09 or 0.055)
       local mult = 1 + min(9, floor(run.combo / 10))
-      if mult > 1 then text("combo", "×" .. mult, W / 2, H / 2 - size * 0.48, size * 0.16, acc(), 0.18) end
+      if mult > 1 then
+        text("combo", "×" .. mult .. (inZone and (" · " .. tr("zoneShort")) or ""), W / 2, H / 2 - size * 0.48, size * 0.16, acc(), inZone and 0.28 or 0.18)
+      end
     end
+    local geoZone = COLORS[save.color + 1].k == "geo"
     for _, t in ipairs(TRAIL) do
       local k = t.life / t.max
-      line("trail", t.x1, t.y1, t.x2, t.y2, max(1, P.r * 2 * U * k), acc(), k * 0.85)
+      local wm = t.zone and (geoZone and 2.9 or 2.7) or 2
+      line("trail", t.x1, t.y1, t.x2, t.y2, max(1, P.r * wm * U * k), acc(), k * (t.zone and 0.95 or 0.85))
+      if t.zone then
+        line("trail", t.x1, t.y1, t.x2, t.y2, max(1, P.r * 0.7 * U * k), BG, k * 0.55)
+      end
     end
     for _, w in ipairs(WAVES) do
       if w.delay <= 0 then
@@ -953,17 +1348,69 @@ local buildLayers, render, readPad, bindInput
       end
     end
     if state == "title" and not startRing.hit then
+      local ta = titleFade * (1 - guide.a)
       local pulse = 1 + sin(clock * 3) * 0.04
-      circle("eRing", startRing.x, startRing.y, startRing.r * U * pulse, INK, 1)
+      circle("eRing", startRing.x, startRing.y, startRing.r * U * pulse, INK, 1 - guide.a * 0.85)
       local ph = (clock % 1.6) / 1.6
-      circle("eRing", startRing.x, startRing.y, startRing.r * U * (1 + ph * 0.6), INK, 0.25 * (1 - ph))
-      text("wText", tr("startRing"), startRing.x, startRing.y, fsz(2.2, 14), INK, titleFade)
+      circle("eRing", startRing.x, startRing.y, startRing.r * U * (1 + ph * 0.6), INK, 0.25 * (1 - ph) * (1 - guide.a))
+      if ta > 0.02 then text("wText", tr("startRing"), startRing.x, startRing.y, fsz(2.2, 14), INK, ta) end
+    end
+    -- Twin tethers & Lancer telegraphs (behind enemy bodies)
+    local drawnPairs = {}
+    for _, e in ipairs(E) do
+      if e.kind == "twin" and e.pair and not e.pair.dead and not drawnPairs[e] and not drawnPairs[e.pair] then
+        drawnPairs[e], drawnPairs[e.pair] = true, true
+        local b = e.pair
+        local mx, my = (e.x + b.x) / 2, (e.y + b.y) / 2
+        line("aim", e.x, e.y, b.x, b.y, max(1, 0.35 * U), INK, 0.75)
+        img("eRect", mx, my, 0.85 * U, 0.85 * U, atan(b.y - e.y, b.x - e.x) * DEG + 45, acc(), 0.9)
+      elseif e.kind == "lancer" and (e.ai == "aim" or e.ai == "charge") then
+        if e.ai == "aim" then
+          local len = max(W, H) * 1.1
+          if e.locked then
+            line("aim", e.x, e.y, e.x + e.ax * len, e.y + e.ay * len, max(1.5, 0.42 * U), acc(), 0.45 + 0.35 * sin(clock * 45))
+          else
+            local seg, gap = 2.4 * U, 3.2 * U
+            for i = 0, 14 do
+              local d0 = i * (seg + gap)
+              line("aim", e.x + e.ax * d0, e.y + e.ay * d0, e.x + e.ax * (d0 + seg), e.y + e.ay * (d0 + seg), max(1, 0.26 * U), INK, 0.22)
+            end
+          end
+        else
+          line("aim", e.x, e.y, e.x - e.ax * 14 * U, e.y - e.ay * 14 * U, max(2, 0.7 * U), acc(), 0.28)
+        end
+      end
     end
     for _, e in ipairs(E) do
       local s = e.born < 0.25 and max(0, easeBack(e.born / 0.25)) or 1
       local r = e.r * U * s
       if e.kind == "ring" then circle("eRing", e.x, e.y, r, INK, 1)
       elseif e.kind == "dot" then circle("eDot", e.x, e.y, r, INK, 1)
+      elseif e.kind == "armor" then
+        if e.hp > 1 then
+          circle("eRing", e.x, e.y, r, INK, 1)
+          circle("eRing", e.x, e.y, r * 0.56, INK, 1)
+        else
+          local jx = e.stun > 0 and (rnd() - 0.5) * 0.45 * U or 0
+          local jy = e.stun > 0 and (rnd() - 0.5) * 0.45 * U or 0
+          circle("eRing", e.x + jx, e.y + jy, r * 0.76, INK, e.stun > 0 and 0.55 or 1)
+        end
+      elseif e.kind == "twin" then
+        if e.enraged then
+          circle("eDot", e.x, e.y, r, acc(), 1)
+        else
+          circle("eRing", e.x, e.y, r, INK, 1)
+          circle("eDot", e.x, e.y, r * 0.34, INK, 1)
+        end
+      elseif e.kind == "lancer" then
+        local a = atan(e.ay, e.ax) * DEG
+        local j = (e.ai == "aim" and e.locked) and (rnd() - 0.5) * 0.4 * U or 0
+        local col = (e.ai == "charge" or (e.ai == "aim" and e.locked)) and acc() or INK
+        img("eRect", e.x + j, e.y + j, r * 1.75, r * 0.85, a, col, 1)
+        if e.ai ~= "charge" then
+          img("eRect", e.x + j, e.y + j, r * 1.15, r * 0.42, a, BG, 1)
+        end
+        img("eRect", e.x + j + cos(a / DEG) * r * 0.55, e.y + j + sin(a / DEG) * r * 0.55, r * 0.9, max(1, 0.28 * U), a, col, 1)
       else
         local rot = e.ph * 1.2 * DEG
         img("eRect", e.x, e.y, r * 1.7, r * 1.7, rot, INK, 1)
@@ -980,8 +1427,21 @@ local buildLayers, render, readPad, bindInput
         if f.kind == "bomb" then
           local nx, ny = -sin(ang), cos(ang)
           img("fx", f.x + nx * f.side * r * 0.42, f.y + ny * f.side * r * 0.42, r * 1.7, r * 0.85, ang * DEG, f.col, a)
+        elseif f.kind == "dot" then
+          img("halfDot", f.x, f.y, r * 2, r * 2, ang * DEG + (f.side > 0 and 0 or 180), f.col, a)
+        elseif f.kind == "lancer" then
+          local ca, sa = cos(ang), sin(ang)
+          local nx, ny = -sa * f.side, ca * f.side
+          local x1, y1 = f.x + ca * r * 1.25, f.y + sa * r * 1.25
+          local x2, y2 = f.x - ca * r * 0.95, f.y - sa * r * 0.95
+          local x3, y3 = f.x + nx * r * 0.72, f.y + ny * r * 0.72
+          local th = max(1.5, 0.45 * U)
+          line("fx", x1, y1, x2, y2, th, f.col, a)
+          line("fx", x1, y1, x3, y3, th, f.col, a)
+          line("fx", x2, y2, x3, y3, th, f.col, a)
         else
-          img(f.kind == "dot" and "halfDot" or "halfRing", f.x, f.y, r * 2, r * 2, ang * DEG + (f.side > 0 and 0 or 180), f.col, a)
+          -- Crisp semicircle arc matching the Web version (ring, armor, twin, startRing)
+          thinArc("fx", f.x, f.y, r, max(1.5, 0.5 * U), 0.5, ang + (f.side > 0 and math.pi or 0), f.col, a, 12)
         end
       elseif f.t == "spark" then
         local v = max(hypot(f.vx, f.vy), 1)
@@ -1019,12 +1479,30 @@ local buildLayers, render, readPad, bindInput
       end
     end
     if P.alive then
-      if padMode and not P.dashing and (state == "play" or (state == "title" and startTimer < 0)) then
+      local r = P.r * U
+      -- Ki / Zone ring around player (no top-left HUD bar)
+      if state == "play" then
+        local rr0 = r + 1.35 * U
+        if run.zone > 0 then
+          thinArc("aim", P.x, P.y, rr0 + 0.5 * U, max(1.5, 0.35 * U), run.zone / run.zoneMax, math.pi / 2, acc(), 0.85, 28)
+          if run.zoneShield > 0 then
+            local sr = rr0 + 1.3 * U
+            for i = 0, 9 do
+              local a0 = clock * 2.5 + i * TAU / 10
+              local a1 = a0 + TAU / 22
+              line("aim", P.x + cos(a0) * sr, P.y + sin(a0) * sr, P.x + cos(a1) * sr, P.y + sin(a1) * sr, max(1, 0.22 * U), acc(), 0.45)
+            end
+          end
+        elseif run.ki > 0 then
+          local hot = run.ki >= 80
+          thinArc("aim", P.x, P.y, rr0, max(1.5, 0.25 * U), run.ki / 100, math.pi / 2, hot and acc() or MUTE, hot and (0.65 + 0.25 * sin(clock * 12)) or 0.42, 24)
+        end
+      end
+      if padMode and not P.dashing and (state == "play" or (state == "title" and startTimer < 0 and not guide.open)) then
         local r0, r1 = (P.r + 2) * U, (P.r + 9) * U
         line("aim", P.x + aimX * r0, P.y + aimY * r0, P.x + aimX * r1, P.y + aimY * r1, max(1, 0.3 * U), acc(), 0.5)
         line("aim", P.x + aimX * r1, P.y + aimY * r1, P.x + aimX * 60 * U, P.y + aimY * 60 * U, max(1, 0.15 * U), acc(), 0.15)
       end
-      local r = P.r * U
       local sx, sy = 1, 1
       if P.dashing then
         local k = min(1, P.t / P.dur)
@@ -1037,7 +1515,7 @@ local buildLayers, render, readPad, bindInput
       end
       local br = (state == "title" and not P.dashing) and 1 + sin(clock * 4) * 0.05 or 1
       local rot = atan(P.diry, P.dirx) * DEG
-      img(P.recover > 0 and "pRing" or "pDot", P.x, P.y, r * 2 * sx * br, r * 2 * sy * br, rot, acc(), 1)
+      img(P.recover > 0 and "pRing" or "pDot", P.x, P.y, r * 2 * sx * br, r * 2 * sy * br, rot, acc(), 1 - guide.a * 0.85)
     end
     for _, t in ipairs(TXT) do
       local age = t.max - t.life
@@ -1068,14 +1546,6 @@ local buildLayers, render, readPad, bindInput
     text("uiText", str, x, y, size, rgb, a)
   end
 
-  local function drawMute(a)
-    local s, x, y = fsz(1.9, 13), W - max(16, 3 * U), H - max(22, 4 * U)
-    local str = save.mute and tr("soundOff") or tr("soundOn")
-    local w = s * (ems(str) + 1 + ((padMode and TPL.btn) and 2.2 or 0))
-    keyLabel(str, Enum.ControllerKeyCode.InteractKey, x - w / 2, y, s, MUTE, a or 1)
-    UI.mute = { x = x - w - 6, y = y - s, w = w + 12, h = s * 2 }
-  end
-
   -- A label on a faint plate; returns its hit rect. align -1 / 1 puts the left / right edge at x.
   local function button(str, x, y, size, rgb, a, align, key)
     size = size * 1.2
@@ -1104,7 +1574,7 @@ local buildLayers, render, readPad, bindInput
     text("hudText", tostring(rint(dispScore)), m, H - m - s * 0.6, s * (1 + scorePulse * 0.12), INK, 1, -1)
     text("hudText", "BEST " .. max(save.best, run.score), m, H - m - s * 1.45, fsz(1.6, 11), MUTE, 1, -1)
     if state == "play" and not paused then
-      UI.pause = button(tr("pause"), W - max(16, 3 * U), H - max(22, 4 * U) - max(40, 6 * U), fsz(1.9, 13), { 0, 0, 0 }, 1, 1, Enum.ControllerKeyCode.NormalAttackKey)
+      UI.pause = button(tr("pause"), W - max(16, 3 * U), H - max(22, 4 * U), fsz(1.9, 13), { 0, 0, 0 }, 1, 1, Enum.ControllerKeyCode.NormalAttackKey)
     end
     if save.runs == 0 and run.time < 7 and state == "play" then
       local a = min(1, (7 - run.time) / 1.5) * 0.9
@@ -1115,15 +1585,6 @@ local buildLayers, render, readPad, bindInput
     end
   end
 
-  local function drawPause()
-    img("uiRect", W / 2, H / 2, W, H, 0, BG, 0.88)
-    local fs = fsz(1.9, 13)
-    text("uiText", tr("paused"), W / 2, H * 0.62, fsz(5, 30), INK, 1)
-    text("uiText", tr("pausedNote"), W / 2, H * 0.62 - fsz(5, 30), fsz(1.6, 11), MUTE, 1)
-    UI.resume = button(tr("resume"), W / 2, H * 0.42, fs * 1.2, INK, 1, nil, Enum.ControllerKeyCode.JumpKey)
-    UI.quitRun = button(tr("toTitle"), W / 2, H * 0.42 - fs * 4.2, fs, MUTE, 1, nil, Enum.ControllerKeyCode.NormalAttackKey)
-  end
-
   local function fmtLeft()
     local t = nowSec()
     if not t then return "--:--:--" end
@@ -1132,7 +1593,7 @@ local buildLayers, render, readPad, bindInput
     return string.format("%02d:%02d:%02d", s // 3600, (s // 60) % 60, s % 60)
   end
 
-  local function drawMissions(x0, y, w, lh, highlight, alpha)
+  local function drawMissions(x0, y, w, lh, highlight, alpha, withRun)
     local box = fsz(1.6, 10)
     for i = 1, 3 do
       local m, done, yy = missions[i], save.md[i] == 1, y - (i - 1) * lh
@@ -1141,12 +1602,137 @@ local buildLayers, render, readPad, bindInput
       img("uiRect", x0 + box / 2, yy, box, box, 0, done and acc() or FAINT, alpha)
       if not done then img("uiRect", x0 + box / 2, yy, box - 4, box - 4, 0, BG, alpha) end
       text("uiText", m.text, x0 + box + 10, yy, fsz(1.9, 13), hl and acc() or INK, alpha * ((done and not hl) and 0.45 or 1), -1)
-      text("uiText", done and tr("done") or (min(m.n, liveVal(i, false)) .. "/" .. m.n), x0 + w, yy, fsz(1.6, 11), done and acc() or MUTE, alpha, 1)
+      text("uiText", done and tr("done") or (min(m.n, liveVal(i, withRun)) .. "/" .. m.n), x0 + w, yy, fsz(1.6, 11), done and acc() or MUTE, alpha, 1)
     end
   end
 
+  local function drawPause()
+    local a = 1 - guide.a
+    if a <= 0.01 then return end
+    img("uiRect", W / 2, H / 2, W, H, 0, BG, 0.88 * a)
+    local fs = fsz(1.9, 13)
+    local colW = min(W - 32, 440 * U / 8)
+    local x0 = (W - colW) / 2
+    local m = max(16, 3 * U)
+    UI.guide = button(tr("guide.btn"), m, H - max(22, 4 * U), fsz(1.8, 12), INK, a, -1, Enum.ControllerKeyCode.CharacterSkill2Key)
+    text("uiText", tr("paused"), W / 2, H * 0.76, fsz(5, 30), INK, a)
+    text("uiText", tr("pausedNote"), W / 2, H * 0.76 - fsz(5, 30), fsz(1.6, 11), MUTE, a)
+    text("uiText", tr("todaysMissions"), x0, H * 0.58, fsz(1.6, 11), MUTE, a, -1)
+    drawMissions(x0, H * 0.52, colW, fs * 1.9, nil, a, true)
+    UI.resume = button(tr("resume"), W / 2, H * 0.25, fs * 1.2, INK, a, nil, Enum.ControllerKeyCode.JumpKey)
+    UI.quitRun = button(tr("toTitle"), W / 2, H * 0.25 - fs * 4.2, fs, MUTE, a, nil, Enum.ControllerKeyCode.NormalAttackKey)
+  end
+
+  local function drawGuideIcon(kind, x, y, r, a)
+    if kind == "dash" then
+      line("uiRect", x - r * 1.15, y - r * 0.45, x + r * 0.65, y + r * 0.35, max(2, r * 0.28), acc(), 0.45 * a)
+      circle("uiDot", x + r * 0.7, y + r * 0.38, r * 0.55, acc(), a)
+    elseif kind == "ring" then
+      circle("uiRing", x, y, r * 0.85, INK, a)
+    elseif kind == "dot" then
+      circle("uiDot", x, y, r * 0.58, INK, a)
+    elseif kind == "bomb" then
+      img("uiRect", x, y, r * 1.44, r * 1.44, 45, INK, a)
+      img("uiRect", x, y, r * 0.56, r * 0.56, 45, BG, a)
+    elseif kind == "armor" then
+      circle("uiRing", x, y, r * 0.92, INK, a)
+      circle("uiRing", x, y, r * 0.5, INK, a)
+    elseif kind == "twin" then
+      local dx = r * 0.82
+      line("uiRect", x - dx, y, x + dx, y, max(1.2, r * 0.16), INK, 0.8 * a)
+      img("uiRect", x, y, r * 0.44, r * 0.44, 45, acc(), a)
+      circle("uiRing", x - dx, y, r * 0.48, INK, a)
+      circle("uiDot", x - dx, y, r * 0.18, INK, a)
+      circle("uiRing", x + dx, y, r * 0.48, INK, a)
+      circle("uiDot", x + dx, y, r * 0.18, INK, a)
+    elseif kind == "lancer" then
+      line("uiRect", x + r * 0.45, y, x + r * 0.95, y, max(1.2, r * 0.14), acc(), 0.65 * a)
+      line("uiRect", x + r * 1.15, y, x + r * 1.5, y, max(1.2, r * 0.14), acc(), 0.65 * a)
+      img("uiRect", x - r * 0.1, y, r * 1.35, r * 0.68, 0, INK, a)
+      img("uiRect", x - r * 0.1, y, r * 0.85, r * 0.34, 0, BG, a)
+      img("uiRect", x + r * 0.25, y, r * 0.7, max(1.2, r * 0.18), 0, INK, a)
+    elseif kind == "zone" then
+      circle("uiDot", x, y, r * 0.44, acc(), a)
+      thinArc("uiRect", x, y, r * 0.84, max(1.5, r * 0.18), 0.76, math.pi / 2, acc(), a, 16)
+      for i = 0, 5 do
+        local a0 = i * TAU / 6
+        local a1 = a0 + TAU / 14
+        line("uiRect", x + cos(a0) * r * 1.15, y + sin(a0) * r * 1.15, x + cos(a1) * r * 1.15, y + sin(a1) * r * 1.15, max(1.1, r * 0.12), acc(), 0.5 * a)
+      end
+    end
+  end
+
+  local function drawGuide()
+    local a = guide.a
+    img("uiRect", W / 2, H / 2, W, H, 0, BG, 0.92 * a)
+    local cw = min(W - 32, max(480, 620 * U / 8))
+    local ch = min(H - 36, max(450, min(660 * U / 8, H * 0.88)))
+    local cx, cy = W / 2, H / 2 - (1 - a) * 14
+    local left, top, bot = cx - cw / 2, cy + ch / 2, cy - ch / 2
+    -- Card hairline border + surface + single accent top rule
+    img("uiRect", cx, cy, cw + 2, ch + 2, 0, INK, 0.22 * a)
+    img("uiRect", cx, cy, cw, ch, 0, BG, a)
+    img("uiRect", cx, top - 1.5, cw, 3, 0, acc(), a)
+
+    local padX, padY = max(22, cw * 0.055), max(18, ch * 0.042)
+    local x0, x1 = left + padX, left + cw - padX
+    local innerW = x1 - x0
+    local fs = clamp(min(cw / 34, ch / 38), 12, 20)
+    local titleFs = fs * 1.45
+    local iconCol = max(40, fs * 3.4)
+    local iconX = x0 + iconCol * 0.45
+    local iconR = clamp(fs * 0.82, 9, 16)
+    local textX = x0 + iconCol + 8
+    local nameCol = max(62, fs * 4.6)
+    local descX = textX + nameCol
+
+    local y = top - padY - titleFs * 0.45
+    text("uiText", tr("guide.title"), x0, y, titleFs, INK, a, -1)
+    text("uiText", "G U I D E", x1 - titleFs * 1.4, y, fs * 0.85, MUTE, a, 1)
+    text("uiText", "×", x1, y, titleFs * 1.1, MUTE, a, 1)
+    y = y - titleFs * 0.9
+    img("uiRect", cx, y, innerW, 1, 0, FAINT, 0.9 * a)
+
+    local usableH = y - (bot + padY + fs * 4.4)
+    local step = usableH / 9.2
+
+    y = y - step * 0.72
+    drawGuideIcon("dash", iconX, y, iconR, a)
+    text("uiText", tr("guide.dashName"), textX, y, fs, acc(), a, -1)
+    text("uiText", tr("guide.dashDesc"), descX, y, fs * 0.92, INK, a, -1)
+
+    y = y - step * 0.95
+    text("uiText", tr("guide.secEnemies"), x0, y, fs * 0.85, MUTE, a, -1)
+
+    local rows = {
+      { "ring",   "guide.ringName",   "guide.ringDesc" },
+      { "dot",    "guide.dotName",    "guide.dotDesc" },
+      { "bomb",   "guide.bombName",   "guide.bombDesc" },
+      { "armor",  "guide.armorName",  "guide.armorDesc" },
+      { "twin",   "guide.twinName",   "guide.twinDesc" },
+      { "lancer", "guide.lancerName", "guide.lancerDesc" },
+    }
+    for _, row in ipairs(rows) do
+      y = y - step * 0.98
+      drawGuideIcon(row[1], iconX, y, iconR, a)
+      text("uiText", tr(row[2]), textX, y, fs, INK, a, -1)
+      text("uiText", tr(row[3]), descX, y, fs * 0.9, MUTE, a, -1)
+    end
+
+    y = y - step * 0.72
+    img("uiRect", cx, y, innerW, 1, 0, FAINT, 0.9 * a)
+    y = y - step * 0.78
+    drawGuideIcon("zone", iconX, y - fs * 0.45, iconR, a)
+    text("uiText", tr("guide.zoneName"), textX, y, fs, acc(), a, -1)
+    text("uiText", tr("guide.zoneDesc1"), descX, y, fs * 0.9, INK, a, -1)
+    text("uiText", tr("guide.zoneDesc2"), descX, y - fs * 1.35, fs * 0.86, MUTE, a, -1)
+
+    keyLabel(padMode and tr("guide.closePad") or tr("guide.close"), Enum.ControllerKeyCode.NormalAttackKey, W / 2, bot + padY * 0.85, fs * 0.86, MUTE, a)
+  end
+
   local function drawTitle()
-    local a = titleFade
+    local a = titleFade * (1 - guide.a)
+    if a <= 0.01 then return end
     local colW = min(W - 32, 440 * U / 8)
     local x0 = (W - colW) / 2
     local ts1 = max(44, min(11 * U, 120))
@@ -1188,14 +1774,19 @@ local buildLayers, render, readPad, bindInput
     local sel = COLORS[save.color + 1]
     text("uiText", sel.k and tr("elementColor", colorName(sel)) or colorName(sel), W / 2, sy + sr + max(16, 2.4 * U), fsz(1.5, 11), sel.c or MUTE, a)
     local m = max(16, 3 * U)
+    local exitLabel = exitWait > 0 and (tr("exitStage") .. " (" .. math.ceil(exitWait) .. ")")
+      or (exitArm > 0 and tr("exitConfirm") or tr("exitStage"))
     if exitSentT >= 0 then
       text("uiText", tr("exiting"), m, H - max(22, 4 * U), fsz(1.9, 13), MUTE, a, -1)
     else
-      UI.exit = button(exitArm > 0 and tr("exitConfirm") or tr("exitStage"), m, H - max(22, 4 * U), fsz(1.9, 13),
-        { 0, 0, 0 }, a, -1, Enum.ControllerKeyCode.NormalAttackKey)
+      UI.exit = button(exitLabel, m, H - max(22, 4 * U), fsz(1.9, 13),
+        exitWait > 0 and MUTE or { 0, 0, 0 }, a, -1, Enum.ControllerKeyCode.NormalAttackKey)
+    end
+    if startTimer < 0 then
+      UI.guide = button(tr("guide.btn"), m, H - max(22, 4 * U) - max(96, 8.2 * U), fsz(1.8, 12), INK, a, -1, Enum.ControllerKeyCode.CharacterSkill2Key)
     end
     hint({ { Enum.ControllerKeyCode.JumpKey, tr("action.slash") }, { Enum.ControllerKeyCode.SprintKey, tr("action.color") },
-      { Enum.ControllerKeyCode.NormalAttackKey, tr("exitStage") } })
+      { Enum.ControllerKeyCode.CharacterSkill2Key, tr("action.guide") }, { Enum.ControllerKeyCode.NormalAttackKey, exitLabel } })
   end
 
   local function drawResults()
@@ -1220,6 +1811,14 @@ local buildLayers, render, readPad, bindInput
       local x, a = x0 + colW * (i - 0.5) / 3, clamp((resT - 0.3 - (i - 1) * 0.08) / 0.2, 0, 1)
       text("uiText", tostring(s[2]), x, y, fsz(3.6, 20), INK, a)
       text("uiText", s[1], x, y - max(20, 3.4 * U), fsz(1.5, 11), MUTE, a)
+    end
+    local tech = {}
+    if (res.close or 0) > 0 then tech[#tech + 1] = tr("closeCall") .. " " .. res.close end
+    if (res.counter or 0) > 0 then tech[#tech + 1] = tr("pop.counter") .. " " .. res.counter end
+    if (res.twinCut or 0) > 0 then tech[#tech + 1] = tr("pop.twinCut") .. " " .. res.twinCut end
+    if (res.zones or 0) > 0 then tech[#tech + 1] = tr("pop.zone") .. " " .. res.zones end
+    if #tech > 0 then
+      text("uiText", table.concat(tech, "   "), W / 2, y - max(42, 6.8 * U), fsz(1.5, 11), MUTE, clamp((resT - 0.55) / 0.25, 0, 1))
     end
     y = y - max(64, 10 * U)
     local xa = clamp((resT - 0.9) / 0.2, 0, 1)
@@ -1269,14 +1868,18 @@ local buildLayers, render, readPad, bindInput
     local sy = (rnd() * 2 - 1) * amp + kickY
     world:SetAnchoredPosition(sx, sy)
     world:SetLocalRotation(0, 0, paused and 0 or (rnd() * 2 - 1) * trauma * trauma * 1.4)
-    UI.pause, UI.exit, UI.resume, UI.quitRun, UI.sw = nil, nil, nil, nil, nil
+    UI.pause, UI.exit, UI.guide, UI.resume, UI.quitRun, UI.sw = nil, nil, nil, nil, nil, nil
     drawWorld()
     if state == "title" then drawTitle() end
     if state == "play" or state == "dying" then
       drawHUD()
       if paused then
         drawPause()
-        hint({ { Enum.ControllerKeyCode.JumpKey, tr("resume") }, { Enum.ControllerKeyCode.NormalAttackKey, tr("toTitle") } })
+        if guide.a < 0.5 then
+          hint({ { Enum.ControllerKeyCode.JumpKey, tr("resume") },
+            { Enum.ControllerKeyCode.CharacterSkill2Key, tr("action.guide") },
+            { Enum.ControllerKeyCode.NormalAttackKey, tr("toTitle") } })
+        end
       else
         hint({ { false, tr("action.aim") }, { Enum.ControllerKeyCode.JumpKey, tr("action.slash") },
           { Enum.ControllerKeyCode.NormalAttackKey, tr("pause") } })
@@ -1284,15 +1887,14 @@ local buildLayers, render, readPad, bindInput
     end
     if state == "over" then drawResults() end
     if state == "boot" then text("uiText", tr("loading"), W / 2, H / 2, fsz(2, 14), MUTE, 0.6 + 0.4 * sin(clock * 4)) end
+    if guide.a > 0.01 then drawGuide() end
     drawToasts()
-    drawMute()
     if flash > 0 then img("flash", W / 2, H / 2, W, H, 0, flashCol, flash * 0.14) end
     flushAll()
   end
 
   -- ---------- input ----------
   local function inRect(r, x, y) return r and x >= r.x and x <= r.x + r.w and y >= r.y and y <= r.y + r.h end
-  local function toggleMute() save.mute = not save.mute; persist(); play("UI") end
   local function cycleColor(dir)
     local lv = lvInfo(save.xp)
     local i = save.color
@@ -1304,8 +1906,9 @@ local buildLayers, render, readPad, bindInput
   end
   local function pointerDown(x, y)
     padMode = false
-    if inRect(UI.mute, x, y) then toggleMute(); return end
+    if guide.open then guide.open = false; play("UI"); return end
     if state == "title" then
+      if inRect(UI.guide, x, y) then guide.open = true; play("UI"); return end
       for _, s in ipairs(UI.sw or {}) do
         if hypot(x - s.x, y - s.y) < s.r then
           if s.open then save.color = s.i; persist(); play("UI"); wave(s.x, s.y, 0, 5 * U, 0.3, acc())
@@ -1318,6 +1921,7 @@ local buildLayers, render, readPad, bindInput
     elseif state == "play" then
       if paused then
         if inRect(UI.resume, x, y) then setPaused(false)
+        elseif inRect(UI.guide, x, y) then guide.open = true; play("UI")
         elseif inRect(UI.quitRun, x, y) then abandonRun() end
         return
       end
@@ -1329,6 +1933,7 @@ local buildLayers, render, readPad, bindInput
   end
   local function padConfirm()
     padMode = true
+    if guide.open then guide.open = false; play("UI"); return end
     if paused then setPaused(false); return end
     if state == "title" then
       if startTimer < 0 then dashInput(P.x + aimX * 60 * U, P.y + aimY * 60 * U) end
@@ -1337,6 +1942,7 @@ local buildLayers, render, readPad, bindInput
   end
   local function padBack()
     padMode = true
+    if guide.open then guide.open = false; play("UI"); return end
     if state == "play" then
       if paused then abandonRun() else setPaused(true) end
     elseif state == "title" then exitPress()
@@ -1346,12 +1952,15 @@ local buildLayers, render, readPad, bindInput
     local ok, dev = pcall(game.GetDevice)
     local isPad = ok and (dev == Enum.Device.Controller or dev == Enum.Device.MobileController)
     if not isPad then return end
-    local ok2, lx, ly = pcall(game.GetControllerLeftStickAxis)
-    if not ok2 then return end
-    local m = hypot(lx or 0, ly or 0)
+    local okL, lx, ly = pcall(game.GetControllerLeftStickAxis)
+    local okR, rx, ry = pcall(game.GetControllerRightStickAxis)
+    local ml = okL and hypot(lx or 0, ly or 0) or 0
+    local mr = okR and hypot(rx or 0, ry or 0) or 0
+    local ax, ay, m = lx, ly, ml
+    if mr > ml then ax, ay, m = rx, ry, mr end
     if m > 0.3 then
       padMode, aimTouched = true, true
-      aimX, aimY = lx / m, ly / m
+      aimX, aimY = ax / m, ay / m
     elseif state == "title" and not aimTouched then
       local dx, dy = startRing.x - P.x, startRing.y - P.y
       local d = max(hypot(dx, dy), 1)
@@ -1375,10 +1984,13 @@ local buildLayers, render, readPad, bindInput
     on(K.ControllerJumpKeyDown, padConfirm)            -- A
     on(K.ControllerCharacterSkill1KeyDown, padConfirm) -- RT
     on(K.ControllerNormalAttackKeyDown, padBack)       -- B
-    on(K.ControllerInteractKeyDown, function() padMode = true; toggleMute() end) -- X
     on(K.ControllerSprintKeyDown, function()            -- RB
       padMode = true
-      if state == "title" then cycleColor(1) end
+      if state == "title" and not guide.open then cycleColor(1) end
+    end)
+    on(K.ControllerCharacterSkill2KeyDown, function()   -- LB / E: toggle guide on title or pause
+      padMode = true
+      if (state == "title" and startTimer < 0) or (state == "play" and paused) then guide.open = not guide.open; play("UI") end
     end)
     on(K.KeyboardJumpKeyDown, function()               -- Space: quick retry
       if state == "over" and resT > 0.45 then restart() end
@@ -1439,6 +2051,7 @@ end
 
 function OnUpdate(dt)
   if not world then return end
+  exitWait = max(0, exitWait - dt)
   dt = min(0.05, dt)
   local w, h = game.GetUICanvasSize()
   if w and h and (w ~= W or h ~= H) then W, H, U = w, h, sqrt(w * h) / 120 end

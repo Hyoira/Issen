@@ -121,6 +121,7 @@ VARS = {}
 SIGNALS = {}
 DEVICE = "Device.KeyboardAndMouse"
 STICK = { 0, 0 }
+RSTICK = { 0, 0 }
 game = strict("game", {
   GetUICanvasSize = function() return 1920, 1080 end,
   InstantiateClientUIControl = function(tpl, parent)
@@ -142,6 +143,7 @@ game = strict("game", {
   GetText = function(id) assert(type(id) == "string", "GetText id"); TEXT_CALLS = (TEXT_CALLS or 0) + 1; return EN_TEXT[id] or id end,
   GetDevice = function() return DEVICE end,
   GetControllerLeftStickAxis = function() return STICK[1], STICK[2] end,
+  GetControllerRightStickAxis = function() return RSTICK[1], RSTICK[2] end,
 })
 local params = { TPL_DOT = 101, TPL_RING = 102, TPL_RECT = 103, TPL_TEXT = 104, TPL_GROUP = 105, TPL_BTN = 106, SFX_DASH = 7, SFX_KILL1 = 8, SFX_KILL3 = 9 }
 HANDLERS = {}
@@ -165,7 +167,7 @@ local function upval(fn, name, seen)
     if type(v) == "function" then local r, f, j = upval(v, name, seen); if f then return r, f, j end end
   end
 end
-local function get(name) local v = upval(OnUpdate, name); return v end
+local function get(name) local v = upval(OnUpdate, name); if v == nil then v = upval(OnStart, name) end; return v end
 
 -- server: not ready at start, becomes ready on frame 30
 VARS.iss_ready = 0
@@ -248,7 +250,8 @@ for f = 1, frames do
     if state == "title" then
       local sr = get("startRing")
       if pad then
-        STICK = { 0, 0 }; KEYS["KeyEventType.ControllerJumpKeyDown"]()
+        STICK = { 0, 0 }
+RSTICK = { 0, 0 }; KEYS["KeyEventType.ControllerJumpKeyDown"]()
       else CURSOR["CursorEventType.CursorDown"]({ GetUIPos = function() return sr.x, sr.y end }) end
     elseif state == "play" and P and not get("paused") then
       local best, bd = nil, 1e9
@@ -274,7 +277,7 @@ for f = 1, frames do
       else CURSOR["CursorEventType.CursorDown"]({ GetUIPos = function() return 960, 600 end }) end
     end
   end
-  if f % 3000 == 1500 then KEYS["KeyEventType.ControllerSprintKeyDown"](); KEYS["KeyEventType.ControllerInteractKeyDown"](); KEYS["KeyEventType.ControllerInteractKeyDown"]() end
+  if f % 3000 == 1500 then KEYS["KeyEventType.ControllerSprintKeyDown"]() end
   OnUpdate(1 / 60)
 end
 local sigCount = {}
@@ -316,10 +319,10 @@ if EN_TEXT_N then io.write("  " .. table.concat(jp, " / ") .. "\\n") end
 local ms = get("missions")
 for i, m in ipairs(ms) do io.write("mission " .. i .. ": " .. m.text .. "\\n") end
 
--- Every completed run submits the saved best, including records from before leaderboards.
+-- Only runs that beat the saved best submit to the leaderboard (matches 11/24 in-game Main.lua).
 do
   local save, r, finish = get("save"), get("run"), get("finishRun")
-  for _, case in ipairs({ { 0, 0 }, { 120, 119 }, { 120, 120 }, { 120, 121 }, { 121, 120 }, { 121, 122 } }) do
+  for _, case in ipairs({ { 0, 0, 0 }, { 120, 119, 0 }, { 120, 120, 0 }, { 120, 121, 1 }, { 121, 120, 0 }, { 121, 122, 1 } }) do
     save.best, r.score = case[1], case[2]
     local first, count = #SIGNALS + 1, 0
     finish()
@@ -331,9 +334,94 @@ do
       end
     end
     assert(save.best == math.max(case[1], case[2]), "incorrect personal best")
-    assert(count == (get("online") and 1 or 0), "incorrect leaderboard submission count")
+    assert(count == (get("online") and case[3] or 0), "incorrect leaderboard submission count")
   end
-  io.write("leaderboard: zero, lower, tie, new best, and repeated runs passed\\n")
+  io.write("leaderboard: new-best-only submission passed\\n")
+end
+
+-- Step 1-3 feature tests: new enemies (armor, twin, lancer), Ki/Zone/Zanshin + 7-element flair, and title Guide popup.
+do
+  local goTitle, restart, spawnEnemy, spawnTwinPair = get("goTitle"), get("restart"), get("spawnEnemy"), get("spawnTwinPair")
+  local addKi, dashInput = get("addKi"), get("dashInput")
+  local guide = get("guide")
+  -- 1. Guide popup open/close on title without leaking a dash
+  goTitle()
+  for _ = 1, 10 do OnUpdate(1 / 60) end
+  local UI = get("UI")
+  assert(UI.guide, "title guide button missing")
+  tapRect(UI.guide, "guide")
+  assert(guide.open == true, "guide did not open on tap")
+  for _ = 1, 10 do OnUpdate(1 / 60) end
+  local sr = get("startRing")
+  CURSOR["CursorEventType.CursorDown"]({ GetUIPos = function() return sr.x, sr.y end })
+  assert(guide.open == false and get("P").dashing == false, "closing guide leaked a dash")
+  KEYS["KeyEventType.ControllerCharacterSkill2KeyDown"]()
+  assert(guide.open == true, "controller failed to open guide")
+  KEYS["KeyEventType.ControllerNormalAttackKeyDown"]()
+  assert(guide.open == false, "controller back failed to close guide")
+
+  -- 1b. Guide popup open/close inside pause menu
+  restart()
+  get("setPaused")(true)
+  for _ = 1, 10 do OnUpdate(1 / 60) end
+  assert(UI.guide, "pause guide button missing")
+  tapRect(UI.guide, "pause guide")
+  for _ = 1, 10 do OnUpdate(1 / 60) end
+  assert(guide.open == true and guide.a > 0.5, "guide did not open/animate while paused")
+  KEYS["KeyEventType.ControllerNormalAttackKeyDown"]()
+  assert(guide.open == false and get("paused") == true, "closing guide in pause should stay paused")
+  get("setPaused")(false)
+
+  -- 1c. Right stick aim (one-handed play with R2/RT)
+  DEVICE = "Device.Controller"
+  STICK, RSTICK = { 0, 0 }, { 0, -1 }
+  OnUpdate(1 / 60)
+  assert(math.abs(get("aimX")) < 0.01 and get("aimY") < -0.99, "right stick aim failed")
+  RSTICK = { 0, 0 }
+  DEVICE = "Device.KeyboardAndMouse"
+
+  -- 2. Armor crack (safe stun) & one-shot pierce
+  restart()
+  local P, E, r = get("P"), get("E"), get("run")
+  P.x, P.y = 600, 540
+  local arm = spawnEnemy("armor", 900, 540)
+  dashInput(1050, 540)
+  for _ = 1, 20 do OnUpdate(1 / 60) end
+  assert(not arm.dead and arm.hp == 1 and P.alive, "armor solo hit should crack without killing player")
+
+  -- 3. Twin tether cut (一刀両断)
+  restart()
+  P, E, r = get("P"), get("E"), get("run")
+  P.x, P.y = 960, 400
+  spawnTwinPair(960, 540)
+  dashInput(960, 700)
+  for _ = 1, 20 do OnUpdate(1 / 60) end
+  assert(r.twinCut >= 1 and r.kills >= 2, "twin tether cut failed")
+
+  -- 4. Lancer Counter (見切り)
+  restart()
+  P, E, r = get("P"), get("E"), get("run")
+  P.x, P.y = 700, 540
+  local lan = spawnEnemy("lancer", 900, 540)
+  lan.ai, lan.locked = "aim", true
+  dashInput(1050, 540)
+  for _ = 1, 20 do OnUpdate(1 / 60) end
+  assert(lan.dead and r.counter >= 1, "lancer counter failed")
+
+  -- 5. Ki -> Zone + 7-element cosmetic flair + Zanshin whiff guard
+  local save = get("save")
+  for col = 0, 7 do
+    save.color = col
+    restart()
+    P, E, r = get("P"), get("E"), get("run")
+    r.combo = 12
+    addKi(100)
+    assert(r.zone > 0 and r.zoneShield == 1 and r.zones == 1, "zone activation failed for color " .. col)
+    dashInput(P.x + 200, P.y)
+    for _ = 1, 20 do OnUpdate(1 / 60) end
+    assert(r.zoneShield == 0 and r.combo == 12 and P.recover <= 0, "zanshin guard failed for color " .. col)
+  end
+  io.write("step1-3: guide popup, armor, twin, lancer counter, zone+zanshin+7-elements passed\\n")
 end
 
 -- Lifetime close calls survive saves and accumulate across completed runs.

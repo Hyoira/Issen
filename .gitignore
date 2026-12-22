@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build output (genshin-ts)
+miliastra/server/dist/
+miliastra/server/out/
+*.gia
+*.gil
+
+# Logs / env
+*.log
+.env
+.env.*
+
+# Editor / OS
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Claude Code local settings
+.claude/settings.local.json

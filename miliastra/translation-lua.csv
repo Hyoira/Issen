@@ -60,7 +60,37 @@ issen.hintPlay,TRUE,左スティック 狙う   A 斬る   B 中断,L-stick Aim 
 issen.hintPaused,TRUE,A 続ける   B タイトルへ,A Resume   B Title
 issen.loading,TRUE,読み込み中,Loading
 issen.action.slash,TRUE,斬る,Slash
-issen.action.aim,TRUE,左スティックで狙う,L-stick to aim
+issen.action.aim,TRUE,スティックで狙う,Stick to aim
 issen.action.color,TRUE,元素を変える,Element
 issen.action.sound,TRUE,音,Sound
 issen.action.again,TRUE,もう一度,Play again
+issen.action.guide,TRUE,あそびかた,Guide
+issen.mission.counter,TRUE,見切り %s 回 (1回で),%s counters in one run
+issen.mission.zone,TRUE,極・一閃を %s 回発動 (1回で),Trigger Zone %s times in one run
+issen.hint.armor,TRUE,二重輪  同時斬り・紙一重で一撃両断,Double Ring  Multi-slash or close call to cleave in one
+issen.hint.lancer,TRUE,穿ち  突進を交差斬りで見切り,Lancer  Cross-slash its charge to Counter
+issen.hint.twin,TRUE,連なり  糸を斬って一刀両断,Twins  Cut the tether to cleave both
+issen.pop.crack,TRUE,破,CRACK
+issen.pop.pierce,TRUE,両断,CLEAVE
+issen.pop.counter,TRUE,見切り,COUNTER
+issen.pop.twinCut,TRUE,一刀両断,SEVER
+issen.pop.enrage,TRUE,怒,RAGE
+issen.pop.zone,TRUE,極・一閃,ZONE
+issen.pop.zanshin,TRUE,残心,GUARD
+issen.zoneShort,TRUE,極,MAX
+issen.guide.btn,TRUE,? あそびかた,? Guide
+issen.guide.title,TRUE,あそびかた,How to Play
+issen.guide.secEnemies,TRUE,敵と斬り方,Enemies & Counters
+issen.guide.dashName,TRUE,一閃,Slash
+issen.guide.bombDesc,TRUE,斬ると爆発し、周囲の敵を巻き込む,"Explodes when slashed, blasting nearby foes in a chain"
+issen.guide.armorName,TRUE,二重輪,Double
+issen.guide.armorDesc,TRUE,二回斬ろう  同時斬り・紙一重なら一撃,2 hits solo. Cleave in 1 with multi-slash or Close Call
+issen.guide.twinName,TRUE,連なり,Twins
+issen.guide.twinDesc,TRUE,糸を斬って一刀両断  片方残すと怒る,Cut the tether to cleave both; leaving one enrages it
+issen.guide.lancerName,TRUE,穿ち,Lancer
+issen.guide.lancerDesc,TRUE,突進を「見切り」反撃しよう,Cross-slash its locked aim or charge to Counter
+issen.guide.zoneName,TRUE,極・一閃,Zone
+issen.guide.zoneDesc1,TRUE,同時斬り・紙一重・見切りでゲージが溜まる,"Multi-slash, Close Call & Counter fill the ring around you"
+issen.guide.zoneDesc2,TRUE,満タンで発動：斬撃拡大  装甲貫通  空振り1回耐性,"Full ring: wider slash, armor pierce & 1 miss guard"
+issen.guide.close,TRUE,タップで閉じる,Tap anywhere to close
+issen.guide.closePad,TRUE,閉じる,Close
